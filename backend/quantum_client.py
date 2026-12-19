@@ -130,6 +130,11 @@ def contexto_cliente(customer_id: str) -> dict:
     return _get(f"/customers/{customer_id}/context")
 
 
+def contexto_recomendacao_cliente(customer_id: str) -> dict:
+    """Contexto de recomendação do cliente."""
+    return _get(f"/customers/{customer_id}/recommendation-context")
+
+
 def pedidos_do_cliente(customer_id: str, status: str | None = None, limite: int = 20) -> list[dict]:
     return _get(f"/customers/{customer_id}/orders", status=status, limit=limite)
 
@@ -182,13 +187,19 @@ def consultar_reembolso(refund_id: str) -> dict:
     return _get(f"/refunds/{refund_id}")
 
 
-def criar_reembolso(order_id: str, valor: float, motivo: str, approval_id: str | None = None) -> dict:
+def criar_reembolso(
+    order_id: str,
+    valor: float,
+    motivo: str,
+    approval_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict:
     """Cria um reembolso. Devolve refund_id, status e amount.
 
     Atenção: escreve na API. Valores acima do limite automático exigem approval_id.
     """
     corpo = {"order_id": order_id, "amount": valor, "reason": motivo, "approval_id": approval_id}
-    return _post("/refunds", corpo)
+    return _post("/refunds", corpo, idempotency_key=idempotency_key)
 
 
 # ---------------------------------------------------------------- approvals / HITL
@@ -237,6 +248,14 @@ def info_kb() -> dict:
 
 def documentos_kb(categoria: str | None = None) -> list[dict]:
     return _get("/kb/documents", categoria=categoria)
+
+
+def documento_kb(doc: str) -> dict:
+    return _get(f"/kb/documents/{doc}")
+
+
+def markdown_kb(doc: str):
+    return _get(f"/kb/documents/{doc}/markdown")
 
 
 def chunks_kb(doc: str | None = None, categoria: str | None = None) -> list[dict]:
