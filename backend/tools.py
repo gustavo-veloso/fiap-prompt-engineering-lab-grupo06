@@ -266,6 +266,202 @@ def criar_cupom(order_id: str, email: str, motivo: str, percentual: float) -> di
     return {"cupom": cupom, "requer_aprovacao": False}
 
 
+# ================================================================ contrato canônico compartilhado com Dify
+#
+# Os nomes abaixo espelham as operationIds do provider Quantum_Commerce_G06.
+# As tools legadas em português permanecem registradas para compatibilidade com
+# o starter e os testes originais do professor.
+
+
+def search_customers(email: str | None = None, name: str | None = None) -> dict:
+    return {"clientes": quantum_client.buscar_clientes(email=email, nome=name)}
+
+
+def search_policies(q: str) -> dict:
+    return {"politicas": quantum_client.buscar_politicas(q)}
+
+
+def get_customer_by_id(customer_id: str) -> dict:
+    cliente = quantum_client.consultar_cliente(customer_id)
+    return {
+        "cliente": {
+            k: cliente[k]
+            for k in ("id", "name", "email", "country", "city", "segment", "loyalty_tier", "customer_since")
+            if k in cliente
+        }
+    }
+
+
+def get_kb_document(doc: str) -> dict:
+    return {"documento": quantum_client.documento_kb(doc)}
+
+
+def get_order_by_id(order_id: str) -> dict:
+    pedido = quantum_client.consultar_pedido(order_id.strip().upper())
+    return {
+        "pedido": {
+            k: pedido[k]
+            for k in ("id", "customer_id", "status", "created_at", "total", "currency", "items")
+            if k in pedido
+        }
+    }
+
+
+def get_policy(policy_id: str) -> dict:
+    return {"politica": quantum_client.consultar_politica(policy_id)}
+
+
+def get_refund(refund_id: str) -> dict:
+    return {"reembolso": quantum_client.consultar_reembolso(refund_id.strip().upper())}
+
+
+def get_kb_section(doc: str, secao: str) -> dict:
+    return {"secao": quantum_client.secao_kb(doc, secao)}
+
+
+def get_customer_recommendation_context(customer_id: str) -> dict:
+    return {"contexto": quantum_client.contexto_recomendacao_cliente(customer_id)}
+
+
+def get_customer_context(customer_id: str) -> dict:
+    contexto = quantum_client.contexto_cliente(customer_id)
+    return {
+        "contexto": {
+            k: contexto[k]
+            for k in ("total_orders", "open_orders", "open_support_cases", "returns_last_12_months")
+            if k in contexto
+        }
+    }
+
+
+def create_refund(
+    order_id: str,
+    amount: float,
+    reason: str,
+    approval_id: str | None = None,
+) -> dict:
+    origem = f"{config.QUANTUM_LAB_GROUP}|refund|{order_id}|{float(amount):.2f}|{reason.strip()}"
+    chave = str(uuid.uuid5(uuid.NAMESPACE_URL, origem))
+    return {
+        "reembolso": quantum_client.criar_reembolso(
+            order_id.strip().upper(),
+            float(amount),
+            reason.strip(),
+            approval_id=approval_id,
+            idempotency_key=chave,
+        )
+    }
+
+
+def list_kb_chunks(doc: str | None = None, categoria: str | None = None) -> dict:
+    return {"chunks": quantum_client.chunks_kb(doc=doc, categoria=categoria)}
+
+
+def list_kb_documents(categoria: str | None = None) -> dict:
+    return {"documentos": quantum_client.documentos_kb(categoria=categoria)}
+
+
+def list_policies(category: str | None = None, country: str = "BR") -> dict:
+    return {"politicas": quantum_client.listar_politicas(categoria=category, pais=country)}
+
+
+def get_kb_info() -> dict:
+    return {"kb": quantum_client.info_kb()}
+
+
+def get_kb_document_markdown(doc: str) -> dict:
+    return {"markdown": quantum_client.markdown_kb(doc)}
+
+
+def get_customer_orders(
+    customer_id: str,
+    status: str | None = None,
+    limit: int = 20,
+) -> dict:
+    return {
+        "pedidos": quantum_client.pedidos_do_cliente(
+            customer_id,
+            status=status,
+            limite=limit,
+        )
+    }
+
+
+def get_order_shipment(order_id: str) -> dict:
+    return {"envio": quantum_client.consultar_envio(order_id.strip().upper())}
+
+
+def create_discount_coupon(order_id: str, percentual: float, motivo: str) -> dict:
+    """Contrato equivalente à workflow tool create_discount_coupon do Dify."""
+    pedido = quantum_client.consultar_pedido(order_id.strip().upper())
+    cliente = quantum_client.consultar_cliente(pedido["customer_id"])
+    email = cliente.get("email")
+    if not email:
+        raise RegraNegada("Não foi possível confirmar o cliente associado ao pedido.")
+
+    resultado = criar_cupom(
+        order_id=pedido["id"],
+        email=email,
+        motivo=motivo,
+        percentual=float(percentual),
+    )
+
+    if "cupom" in resultado:
+        cupom = resultado["cupom"]
+        return {
+            "ok": True,
+            "coupon_code": cupom["codigo"],
+            "percentual_aplicado": cupom["percentual"],
+            "requer_aprovacao": False,
+            "approval_id": None,
+            "risco": cupom["risco"],
+            "atraso_confirmado": cupom["atraso_confirmado"],
+            "atraso_dias": cupom["atraso_dias"],
+            "notificar_humano": cupom["notificar_humano"],
+        }
+
+    saida = {
+        "ok": True,
+        "coupon_code": None,
+        "percentual_aplicado": float(percentual),
+        "requer_aprovacao": bool(resultado.get("requer_aprovacao")),
+        "dual_control": bool(resultado.get("dual_control", False)),
+        "risco": resultado.get("risco"),
+        "atraso_confirmado": resultado.get("atraso_confirmado"),
+        "atraso_dias": resultado.get("atraso_dias", 0),
+        "status_aprovacao": "pending",
+        "message": resultado.get("mensagem"),
+    }
+    if resultado.get("approval_id"):
+        saida["approval_id"] = resultado["approval_id"]
+    if resultado.get("approval_ids"):
+        saida["approval_ids"] = resultado["approval_ids"]
+    return saida
+
+
+FERRAMENTAS_CANONICAS_DIFY = [
+    {"nome": "search_customers", "descricao": "Busca clientes por e-mail exato ou parte do nome.", "parametros": {"type": "object", "properties": {"email": {"type": "string"}, "name": {"type": "string"}}}, "funcao": search_customers},
+    {"nome": "search_policies", "descricao": "Busca políticas oficiais por termo.", "parametros": {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}, "funcao": search_policies},
+    {"nome": "get_customer_by_id", "descricao": "Consulta cadastro de cliente.", "parametros": {"type": "object", "properties": {"customer_id": {"type": "string"}}, "required": ["customer_id"]}, "funcao": get_customer_by_id},
+    {"nome": "get_kb_document", "descricao": "Consulta documento da base de conhecimento.", "parametros": {"type": "object", "properties": {"doc": {"type": "string"}}, "required": ["doc"]}, "funcao": get_kb_document},
+    {"nome": "get_order_by_id", "descricao": "Consulta pedido pelo identificador.", "parametros": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "funcao": get_order_by_id},
+    {"nome": "get_policy", "descricao": "Consulta política específica.", "parametros": {"type": "object", "properties": {"policy_id": {"type": "string"}}, "required": ["policy_id"]}, "funcao": get_policy},
+    {"nome": "get_refund", "descricao": "Consulta reembolso existente.", "parametros": {"type": "object", "properties": {"refund_id": {"type": "string"}}, "required": ["refund_id"]}, "funcao": get_refund},
+    {"nome": "get_kb_section", "descricao": "Consulta seção de documento da base.", "parametros": {"type": "object", "properties": {"doc": {"type": "string"}, "secao": {"type": "string"}}, "required": ["doc", "secao"]}, "funcao": get_kb_section},
+    {"nome": "get_customer_recommendation_context", "descricao": "Consulta contexto de recomendação do cliente.", "parametros": {"type": "object", "properties": {"customer_id": {"type": "string"}}, "required": ["customer_id"]}, "funcao": get_customer_recommendation_context},
+    {"nome": "get_customer_context", "descricao": "Consulta contexto operacional do cliente.", "parametros": {"type": "object", "properties": {"customer_id": {"type": "string"}}, "required": ["customer_id"]}, "funcao": get_customer_context},
+    {"nome": "create_refund", "descricao": "Cria reembolso real. Nunca use para cupom.", "parametros": {"type": "object", "properties": {"order_id": {"type": "string"}, "amount": {"type": "number"}, "reason": {"type": "string"}, "approval_id": {"type": "string"}}, "required": ["order_id", "amount", "reason"]}, "funcao": create_refund},
+    {"nome": "list_kb_chunks", "descricao": "Lista chunks da base de conhecimento.", "parametros": {"type": "object", "properties": {"doc": {"type": "string"}, "categoria": {"type": "string"}}}, "funcao": list_kb_chunks},
+    {"nome": "list_kb_documents", "descricao": "Lista documentos da base.", "parametros": {"type": "object", "properties": {"categoria": {"type": "string"}}}, "funcao": list_kb_documents},
+    {"nome": "list_policies", "descricao": "Lista políticas oficiais.", "parametros": {"type": "object", "properties": {"category": {"type": "string"}, "country": {"type": "string"}}}, "funcao": list_policies},
+    {"nome": "get_kb_info", "descricao": "Consulta metadados da base de conhecimento.", "parametros": {"type": "object", "properties": {}}, "funcao": get_kb_info},
+    {"nome": "get_kb_document_markdown", "descricao": "Obtém o Markdown original de um documento.", "parametros": {"type": "object", "properties": {"doc": {"type": "string"}}, "required": ["doc"]}, "funcao": get_kb_document_markdown},
+    {"nome": "get_customer_orders", "descricao": "Lista pedidos de um cliente.", "parametros": {"type": "object", "properties": {"customer_id": {"type": "string"}, "status": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["customer_id"]}, "funcao": get_customer_orders},
+    {"nome": "get_order_shipment", "descricao": "Consulta envio, rastreio, previsão e eventos de um pedido.", "parametros": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}, "funcao": get_order_shipment},
+    {"nome": "create_discount_coupon", "descricao": "Aplica a policy determinística de compensação por atraso, incluindo HITL e dual control.", "parametros": {"type": "object", "properties": {"order_id": {"type": "string"}, "percentual": {"type": "number"}, "motivo": {"type": "string"}}, "required": ["order_id", "percentual", "motivo"]}, "funcao": create_discount_coupon},
+]
+
+
 FERRAMENTAS = [
     {
         "nome": "buscar_base_conhecimento",
@@ -355,6 +551,8 @@ FERRAMENTAS = [
         "funcao": criar_cupom,
     },
 ]
+
+FERRAMENTAS.extend(FERRAMENTAS_CANONICAS_DIFY)
 
 _POR_NOME = {f["nome"]: f for f in FERRAMENTAS}
 
