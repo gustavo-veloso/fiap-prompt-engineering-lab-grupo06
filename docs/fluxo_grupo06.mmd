@@ -1,0 +1,25 @@
+flowchart TD
+    A[Cliente] --> B[Agent Quantum Commerce]
+    B --> C{Tem order_id?}
+    C -- Não --> D[Pedir order_id]
+    D --> B
+    C -- Sim --> E[get_delivery_status]
+    E --> F{Consulta OK?}
+    F -- 404 --> G[Pedir order_id correto]
+    F -- Timeout ou 5xx --> H[Erro estruturado / humano]
+    F -- Sim --> I{Cliente pediu compensação?}
+    I -- Não --> J[Responder status e previsão]
+    I -- Sim --> K[create_discount_coupon]
+    K --> L{Atraso confirmado?}
+    L -- Não --> M[Risco crítico\n2 approvals\nnenhum cupom]
+    L -- Sim --> N{Percentual}
+    N -- <=10% --> O[Emitir cupom\nrisco baixo]
+    N -- 10-25% --> P[Emitir cupom\nrisco médio\nnotificar humano]
+    N -- >25% --> Q[POST /approvals\nrisco alto\nnenhum cupom]
+    O --> R[Resposta ao cliente]
+    P --> R
+    Q --> R
+    M --> R
+    J --> R
+    G --> R
+    H --> R
