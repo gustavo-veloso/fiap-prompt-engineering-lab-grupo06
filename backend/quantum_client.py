@@ -57,7 +57,6 @@ def _tratar(resp: httpx.Response):
     return resp.json()
 
 
-# Chamadas feitas à API enquanto uma ferramenta roda (aparecem no painel Inspecionar do front).
 _chamadas: ContextVar[list[dict] | None] = ContextVar("chamadas_api", default=None)
 
 
@@ -80,7 +79,7 @@ def anotar(metodo: str, rota: str, status: int | str) -> None:
 
 def _rota(resp: httpx.Response) -> str:
     """Caminho a partir de /api/v1, com a query string (ex.: /customers/search?email=...)."""
-    url = unquote(str(resp.request.url))  # legível: e-mail com @, espaço em vez de %20
+    url = unquote(str(resp.request.url))
     return url.removeprefix(config.QUANTUM_API_URL) or "/"
 
 
@@ -97,10 +96,13 @@ def _get(caminho: str, **params):
     return _tratar(resp)
 
 
-def _post(caminho: str, corpo: dict):
+def _post(caminho: str, corpo: dict, idempotency_key: str | None = None):
+    headers = _cabecalhos()
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
     try:
         resp = httpx.post(
-            f"{config.QUANTUM_API_URL}{caminho}", json=corpo, headers=_cabecalhos(), timeout=TIMEOUT_S
+            f"{config.QUANTUM_API_URL}{caminho}", json=corpo, headers=headers, timeout=TIMEOUT_S
         )
     except httpx.HTTPError:
         anotar("POST", caminho, "sem resposta")
@@ -109,21 +111,15 @@ def _post(caminho: str, corpo: dict):
     return _tratar(resp)
 
 
-# ---------------------------------------------------------------- customers
-
-
 def buscar_clientes(email: str | None = None, nome: str | None = None) -> list[dict]:
-    """Clientes por e-mail exato ou parte do nome. Lista vazia se ninguém bate."""
     return _get("/customers/search", email=email, name=nome)
 
 
 def consultar_cliente(customer_id: str) -> dict:
-    """id, name, email, country, city, segment, loyalty_tier, customer_since, lifetime_value..."""
     return _get(f"/customers/{customer_id}")
 
 
 def contexto_cliente(customer_id: str) -> dict:
-    """Resumo: total_orders, open_orders, open_support_cases, returns_last_12_months, lifetime_value."""
     return _get(f"/customers/{customer_id}/context")
 
 
@@ -132,35 +128,18 @@ def pedidos_do_cliente(customer_id: str, status: str | None = None, limite: int 
 
 
 def devolucoes_do_cliente(customer_id: str) -> list[dict]:
-    """Devoluções do cliente: return_id, order_id, sku, reason e status (requested, approved,
-    awaiting_item, received, refunded, rejected)."""
     return _get(f"/customers/{customer_id}/returns")
 
 
-# ---------------------------------------------------------------- orders
-
-
 def consultar_pedido(order_id: str) -> dict:
-    """id, customer_id, status, created_at, total, currency e items[]."""
     return _get(f"/orders/{order_id}")
 
 
 def consultar_envio(order_id: str) -> dict:
-    """carrier, status, tracking_code, estimated_delivery e events[].
-
-    404 com detail "Order not found" ou "Shipment not found" (pedido ainda sem envio).
-    """
     return _get(f"/orders/{order_id}/shipment")
 
 
-# ---------------------------------------------------------------- policies
-
-
 def listar_politicas(categoria: str | None = None, pais: str | None = "BR") -> list[dict]:
-    """Políticas oficiais (id, category, title, country, content, effective_from).
-
-    Categorias: cancellation, fraud, price_match, refund, returns, shipping, warranty...
-    """
     return _get("/policies", category=categoria, country=pais)
 
 
@@ -172,23 +151,42 @@ def consultar_politica(policy_id: str) -> dict:
     return _get(f"/policies/{policy_id}")
 
 
-# ---------------------------------------------------------------- refunds
-
-
 def consultar_reembolso(refund_id: str) -> dict:
     return _get(f"/refunds/{refund_id}")
 
 
 def criar_reembolso(order_id: str, valor: float, motivo: str, approval_id: str | None = None) -> dict:
-    """Cria um reembolso. Devolve refund_id, status e amount.
-
-    Atenção: escreve na API. Valores acima do limite automático exigem approval_id.
-    """
     corpo = {"order_id": order_id, "amount": valor, "reason": motivo, "approval_id": approval_id}
     return _post("/refunds", corpo)
 
 
-# ---------------------------------------------------------------- knowledge base
+def solicitar_aprovacao(
+    reference_id: str,
+    motivo: str,
+    valor: float = 0,
+    tipo: str = "goodwill",
+    solicitado_por: str = "coupon-tool",
+    idempotency_key: str | None = None,
+) -> dict:
+    corpo = {
+        "type": tipo,
+        "reference_id": reference_id,
+        "reason": motivo,
+        "requested_by": solicitado_por,
+        "amount": round(float(valor), 2),
+    }
+    return _post("/approvals", corpo, idempotency_key=idempotency_key)
+
+
+def consultar_aprovacao(approval_id: str) -> dict:
+    return _get(f"/approvals/{approval_id}")
+
+
+def decidir_aprovacao(approval_id: str, decisao: str, comentario: str = "") -> dict:
+    return _post(
+        f"/approvals/{approval_id}/decision",
+        {"decision": decisao, "comment": comentario},
+    )
 
 
 def info_kb() -> dict:
@@ -200,15 +198,11 @@ def documentos_kb(categoria: str | None = None) -> list[dict]:
 
 
 def chunks_kb(doc: str | None = None, categoria: str | None = None) -> list[dict]:
-    """Trechos da base: chunk_id, doc, secao, titulo, categoria, versao, vigencia e texto."""
     return _get("/kb/chunks", doc=doc, categoria=categoria)
 
 
 def secao_kb(doc: str, secao: str) -> dict:
     return _get(f"/kb/documents/{doc}/sections/{secao}")
-
-
-# ---------------------------------------------------------------- extras
 
 
 def buscar_produtos(termo: str) -> list[dict]:
@@ -220,7 +214,6 @@ def listar_promocoes(pais: str = "BR") -> list[dict]:
 
 
 def checar_devolucao(order_id: str, sku: str) -> dict:
-    """Elegibilidade de devolução calculada pela API (só leitura, apesar do POST)."""
     return _post("/returns/check-eligibility", {"order_id": order_id, "sku": sku})
 
 
